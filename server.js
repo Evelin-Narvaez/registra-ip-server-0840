@@ -25,6 +25,8 @@ fs.mkdirSync(carpetaUploads, { recursive: true });
 
 app.use(cors());
 app.use(express.json());
+// Permitir que el frontend visualice los archivos de las obras
+app.use("/uploads", express.static(carpetaUploads));
 
 // ==========================================
 // CONFIGURACIÓN DE MULTER
@@ -63,6 +65,126 @@ app.get("/", (req, res) => {
     puerto: PORT
   });
 });
+
+
+// ==========================================
+// COMPARACIÓN DE SIMILITUD ENTRE OBRAS
+// ==========================================
+
+// Simulación educativa de similitud textual.
+// No es un algoritmo profesional para detectar plagio.
+function compararTextos(a, b) {
+  // Convertir los textos a minúsculas y extraer palabras
+  const palabrasA = String(a || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .match(/[a-z0-9]+/g) || [];
+
+  const palabrasB = String(b || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .match(/[a-z0-9]+/g) || [];
+
+  // Eliminar palabras duplicadas
+  const conjuntoA = new Set(palabrasA);
+  const conjuntoB = new Set(palabrasB);
+
+  // Evitar división entre cero
+  const totalPalabras = new Set([
+    ...conjuntoA,
+    ...conjuntoB
+  ]).size;
+
+  if (totalPalabras === 0) {
+    return 0;
+  }
+
+  // Contar palabras que aparecen en ambos textos
+  const palabrasComunes = [...conjuntoA].filter(
+    (palabra) => conjuntoB.has(palabra)
+  ).length;
+
+  // Calcular porcentaje de similitud
+  return Math.round(
+    (palabrasComunes / totalPalabras) * 100
+  );
+}
+
+
+ // ==========================================
+ // OBTENER LAS 3 OBRAS MÁS SIMILARES
+ // ==========================================
+
+app.get("/obras/:folio/similares", (req, res) => {
+  try {
+    const { folio } = req.params;
+
+    // Buscar la obra original
+    const rutaOriginal = path.join(
+      carpetaObras,
+      `${folio}.json`
+    );
+
+    if (!fs.existsSync(rutaOriginal)) {
+      return res.status(404).json({
+        mensaje: "No se encontró la obra solicitada"
+      });
+    }
+
+    const obraOriginal = JSON.parse(
+      fs.readFileSync(rutaOriginal, "utf8")
+    );
+
+    // Obtener las demás obras registradas
+    const archivos = fs.readdirSync(carpetaObras);
+
+    const obrasSimilares = archivos
+      .filter((archivo) => archivo.endsWith(".json"))
+      .filter((archivo) => archivo !== `${folio}.json`)
+      .map((archivo) => {
+        const obra = JSON.parse(
+          fs.readFileSync(
+            path.join(carpetaObras, archivo),
+            "utf8"
+          )
+        );
+
+        // Comparar título y descripción de ambas obras
+        const textoOriginal =
+          `${obraOriginal.titulo} ${obraOriginal.descripcion}`;
+
+        const textoComparado =
+          `${obra.titulo} ${obra.descripcion}`;
+
+        const similitud = compararTextos(
+          textoOriginal,
+          textoComparado
+        );
+
+        return {
+          ...obra,
+          similitud
+        };
+      })
+      .sort((a, b) => b.similitud - a.similitud)
+      .slice(0, 3);
+
+    res.json({
+      obraOriginal,
+      totalComparaciones: obrasSimilares.length,
+      similares: obrasSimilares
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      mensaje: "Error al comparar las obras",
+      error: error.message
+    });
+  }
+});
+
 
 // ==========================================
 // OBTENER TODAS LAS OBRAS
