@@ -1,1 +1,8 @@
 ﻿node_modules/
+
+# Archivos de datos y pruebas locales
+data/
+uploads/
+
+# Respaldo de prácticas anteriores
+server-practica5-respaldo.js
