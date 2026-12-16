@@ -14,10 +14,12 @@ const PORT = 4000;
 
 const carpetaObras = path.join(__dirname, "data", "obras");
 const carpetaUploads = path.join(__dirname, "uploads");
+const carpetaCasos = path.join(__dirname, "data", "casos");
 
 // Crear carpetas si no existen
 fs.mkdirSync(carpetaObras, { recursive: true });
 fs.mkdirSync(carpetaUploads, { recursive: true });
+fs.mkdirSync(carpetaCasos, { recursive: true });
 
 // ==========================================
 // CONFIGURACIÓN GENERAL
@@ -306,6 +308,160 @@ app.post("/obras", upload.single("archivo"), (req, res) => {
     });
   }
 });
+
+
+// ==========================================
+// PRACTICA 7 - GESTION DE CASOS DE PLAGIO
+// ==========================================
+
+// Obtener todos los casos
+app.get("/casos", (req, res) => {
+  try {
+    const archivos = fs.readdirSync(carpetaCasos)
+      .filter(archivo => archivo.endsWith(".json"));
+
+    const casos = archivos.map(archivo => {
+      const ruta = path.join(carpetaCasos, archivo);
+      return JSON.parse(fs.readFileSync(ruta, "utf8"));
+    });
+
+    res.json(casos);
+  } catch (error) {
+    res.status(500).json({ mensaje: "Error al consultar los casos." });
+  }
+});
+
+// Registrar un nuevo caso
+app.post("/casos", (req, res) => {
+  try {
+    const {
+      folioObraOriginal,
+      folioObraSospechosa,
+      porcentajeSimilitud
+    } = req.body;
+
+    if (!folioObraOriginal || !folioObraSospechosa ||
+        porcentajeSimilitud === undefined) {
+      return res.status(400).json({
+        mensaje: "Faltan datos para registrar el caso."
+      });
+    }
+
+    if (folioObraOriginal === folioObraSospechosa) {
+      return res.status(400).json({
+        mensaje: "Las obras deben ser diferentes."
+      });
+    }
+
+    const porcentaje = Number(porcentajeSimilitud);
+
+    if (!Number.isFinite(porcentaje) || porcentaje < 0 || porcentaje > 100) {
+      return res.status(400).json({
+        mensaje: "El porcentaje debe estar entre 0 y 100."
+      });
+    }
+
+    // Verificar que las dos obras existan
+    const rutaOriginal = path.join(carpetaObras, `${folioObraOriginal}.json`);
+    const rutaSospechosa = path.join(carpetaObras, `${folioObraSospechosa}.json`);
+
+    if (!fs.existsSync(rutaOriginal) || !fs.existsSync(rutaSospechosa)) {
+      return res.status(404).json({
+        mensaje: "No se encontraron las obras indicadas."
+      });
+    }
+
+    // Generar folio consecutivo CASO-0840-###
+    const archivos = fs.readdirSync(carpetaCasos)
+      .filter(archivo => /^CASO-0840-\d{3}\.json$/.test(archivo));
+
+    const numeros = archivos.map(archivo =>
+      Number(archivo.match(/(\d{3})\.json$/)[1])
+    );
+
+    const siguienteNumero = Math.max(0, ...numeros) + 1;
+
+    if (siguienteNumero > 999) {
+      return res.status(400).json({
+        mensaje: "Se alcanzó el límite de folios disponibles."
+      });
+    }
+
+    const folio = `CASO-0840-${String(siguienteNumero).padStart(3, "0")}`;
+    const fechaActual = new Date().toISOString();
+
+    const nuevoCaso = {
+      folio,
+      folioObraOriginal,
+      folioObraSospechosa,
+      porcentajeSimilitud: porcentaje,
+      estado: "Reportado",
+      fechaReporte: fechaActual,
+      fechaCambioEstado: fechaActual
+    };
+
+    const rutaCaso = path.join(carpetaCasos, `${folio}.json`);
+
+    fs.writeFileSync(rutaCaso, JSON.stringify(nuevoCaso, null, 2));
+
+    res.status(201).json({
+      mensaje: "Caso registrado correctamente.",
+      caso: nuevoCaso
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      mensaje: "Error al registrar el caso."
+    });
+  }
+});
+
+// Actualizar el estado de un caso
+app.patch("/casos/:folio/estado", (req, res) => {
+  try {
+    const { folio } = req.params;
+    const { estado } = req.body;
+
+    const rutaCaso = path.join(carpetaCasos, `${folio}.json`);
+
+    if (!/^CASO-0840-\d{3}$/.test(folio)) {
+      return res.status(400).json({ mensaje: "Folio de caso inválido." });
+    }
+
+    if (!fs.existsSync(rutaCaso)) {
+      return res.status(404).json({ mensaje: "Caso no encontrado." });
+    }
+
+    const caso = JSON.parse(fs.readFileSync(rutaCaso, "utf8"));
+
+    const transiciones = {
+      "Reportado": "En revisión",
+      "En revisión": "Resuelto"
+    };
+
+    if (transiciones[caso.estado] !== estado) {
+      return res.status(400).json({
+        mensaje: "Transición no permitida. Debe seguirse el orden Reportado → En revisión → Resuelto."
+      });
+    }
+
+    caso.estado = estado;
+    caso.fechaCambioEstado = new Date().toISOString();
+
+    fs.writeFileSync(rutaCaso, JSON.stringify(caso, null, 2));
+
+    res.json({
+      mensaje: "Estado actualizado correctamente.",
+      caso
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      mensaje: "Error al actualizar el estado del caso."
+    });
+  }
+});
+
 
 // ==========================================
 // INICIAR SERVIDOR
